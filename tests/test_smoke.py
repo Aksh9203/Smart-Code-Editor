@@ -283,6 +283,47 @@ class _FakeGeminiResponse:
         self.parsed = parsed
 
 
+
+def test_app_starts_without_gemini_key(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+
+    shutil.copy(REPO_ROOT / "app.py", tmp_path / "app.py")
+    shutil.copytree(REPO_ROOT / "templates", tmp_path / "templates")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GEMINI_API_KEY", "DATABASE_URL")
+    }
+    # Empty, not absent, so a developer's local .env cannot fill it in.
+    env.update(GOOGLE_API_KEY="", PYTHONDONTWRITEBYTECODE="1")
+
+    out = subprocess.run(
+        [sys.executable, "-c", "import app; print(app.app.test_client().get('/').status_code)"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().splitlines()[-1] == "200"
+
+
+def test_ask_ai_without_gemini_key_says_so(client, monkeypatch):
+    monkeypatch.setattr(app_module, "client", None)
+    _register(client, username="frank", password="pw")
+    client.post("/login", json={"username": "frank", "password": "pw"})
+
+    resp = client.post(
+        "/ask_ai", json={"language": "python", "code": "x = 1", "question": "?"}
+    )
+
+    assert resp.status_code == 503
+    assert resp.get_json() == {
+        "answer": "AI is not configured on this server: GOOGLE_API_KEY is not set.",
+        "solution": "",
+    }
+
+
 def test_ask_ai_returns_structured_answer(client, monkeypatch):
     calls = []
 

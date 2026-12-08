@@ -21,8 +21,8 @@ print(f"DEBUG: API Key : {api_key}")
 if not api_key:
     print(f"Something is wrong. API key is not found")
 
-# We create the client once.
-client = genai.Client(api_key=api_key)
+# We create the client once. Without a key the rest of the app still works; /ask_ai says AI is off.
+client = genai.Client(api_key=api_key) if api_key else None
 
 # Configure SQLAlchemy
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///info.db"
@@ -162,6 +162,9 @@ def ask_ai():
     
     Provide the corrected code (or the code they asked for) and a clear explanation.
     """
+
+    if client is None:
+        return jsonify({"answer": "AI is not configured on this server: GOOGLE_API_KEY is not set.", "solution": ""}), 503
 
     try:
         # Call Gemini with Strict JSON Schema
