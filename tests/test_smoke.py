@@ -105,6 +105,26 @@ def client(flask_app):
     return flask_app.test_client()
 
 
+def test_fresh_checkout_has_tables_without_running_main(tmp_path):
+    # `flask run` / gunicorn import app.py without running its __main__ block.
+    shutil.copy(REPO_ROOT / "app.py", tmp_path / "app.py")
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    code = (
+        "import app; print(app.app.test_client().post('/register', json={"
+        "'username': 'u', 'firstname': 'f', 'lastname': 'l', "
+        "'email': 'e@x.com', 'password': 'p'}).status_code)"
+    )
+
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+
+    assert out.stdout.strip().splitlines()[-1] == "200", out.stderr
+    assert (tmp_path / "instance" / "info.db").exists()
+
+
 def _register(client, username="alice", password="s3cret-pass", **overrides):
     payload = {
         "username": username,
@@ -133,26 +153,6 @@ def test_home_serves_html_shell(client):
     assert 'id="language-select"' in html
     assert 'id="output"' in html
     assert 'id="ai-response"' in html
-
-
-def test_fresh_checkout_has_tables_without_running_main(tmp_path):
-    # `flask run` / gunicorn import app.py without running its __main__ block.
-    shutil.copy(REPO_ROOT / "app.py", tmp_path / "app.py")
-    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    code = (
-        "import app; print(app.app.test_client().post('/register', json={"
-        "'username': 'u', 'firstname': 'f', 'lastname': 'l', "
-        "'email': 'e@x.com', 'password': 'p'}).status_code)"
-    )
-
-    out = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
-    )
-
-    assert out.stdout.strip().splitlines()[-1] == "200", out.stderr
-    assert (tmp_path / "instance" / "info.db").exists()
 
 
 # --------------------------------------------------------------------------- #
