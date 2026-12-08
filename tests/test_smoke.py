@@ -158,6 +158,27 @@ def test_register_duplicate_username_is_rejected(client, flask_app):
         assert app_module.User.query.filter_by(username="bob").count() == 1
 
 
+@pytest.mark.parametrize(
+    "field", ["username", "firstname", "lastname", "email", "password"]
+)
+def test_register_rejects_missing_field(client, flask_app, field):
+    resp = _register(client, **{field: None})
+
+    assert resp.status_code == 400
+    assert resp.get_json()["success"] is False
+    with flask_app.app_context():
+        assert app_module.User.query.count() == 0
+
+
+def test_register_rejects_blank_username_and_password(client, flask_app):
+    resp = _register(client, username="   ", password="")
+
+    assert resp.status_code == 400
+    assert resp.get_json()["success"] is False
+    with flask_app.app_context():
+        assert app_module.User.query.count() == 0
+
+
 # --------------------------------------------------------------------------- #
 # /login
 # --------------------------------------------------------------------------- #
@@ -192,6 +213,42 @@ def test_login_unknown_user(client):
 
     assert resp.status_code == 200
     assert resp.get_json() == {"success": False}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"json": {"username": "alice"}},
+        {"json": {"password": "x"}},
+        {"data": "null", "content_type": "application/json"},
+        {"data": "not json", "content_type": "text/plain"},
+    ],
+)
+def test_login_rejects_missing_credentials(client, kwargs):
+    _register(client, username="alice")
+
+    resp = client.post("/login", **kwargs)
+
+    assert resp.status_code == 400
+    assert resp.get_json()["success"] is False
+
+
+def test_login_with_blank_credentials_fails_even_for_a_blank_account(
+    client, flask_app
+):
+    # Old /register accepted username="" and password="", so such rows can exist.
+    with flask_app.app_context():
+        user = app_module.User(username="", firstname="a", lastname="b", email="e")
+        user.set_password("")
+        app_module.db.session.add(user)
+        app_module.db.session.commit()
+
+    resp = client.post("/login", json={"username": "", "password": ""})
+
+    assert resp.status_code == 400
+    assert resp.get_json()["success"] is False
+    with client.session_transaction() as sess:
+        assert "username" not in sess
 
 
 # --------------------------------------------------------------------------- #
