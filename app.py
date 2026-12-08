@@ -50,13 +50,20 @@ class User(db.Model):
         return check_password_hash(self.password, password)
 
 
+def required_fields(*names):
+    """Values of the named JSON body fields, or None if any is missing or blank."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    values = [data.get(name) for name in names]
+    return values if all(isinstance(v, str) and v.strip() for v in values) else None
+
+
 @app.route('/login', methods=['POST'])
 def login():
-    #Collect info
-    data = request.json
-    username = data.get('username')
-    email = data.get('email')
-    password = data.get('password')
+    fields = required_fields('username', 'password')
+    if fields is None:
+        return jsonify({"success": False, "message": "Username and password are required"}), 400
+    username, password = fields
 
     user = User.query.filter_by(username=username).first()
 
@@ -68,12 +75,10 @@ def login():
     
 @app.route('/register', methods=['POST'])
 def register():
-    data = request.json
-    username = data.get('username')
-    firstname = data.get('firstname')
-    lastname = data.get('lastname')
-    email = data.get('email')
-    password = data.get('password')
+    fields = required_fields('username', 'firstname', 'lastname', 'email', 'password')
+    if fields is None:
+        return jsonify({"success": False, "message": "All fields are required"}), 400
+    username, firstname, lastname, email, password = fields
 
     user = User.query.filter_by(username=username).first()
 
