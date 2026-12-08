@@ -8,7 +8,11 @@ These tests:
 
 import hashlib
 import os
+import shutil
 import socket
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +20,8 @@ import pytest
 # Must be set BEFORE importing app: app.py reads it at import time and builds
 # the Gemini client from it. load_dotenv() does not override existing values.
 os.environ["GOOGLE_API_KEY"] = "test-dummy-key-not-real"
+# app.py creates its tables at import time; keep that away from instance/info.db.
+os.environ["DATABASE_URL"] = "sqlite:///" + (Path(tempfile.mkdtemp()) / "import.db").as_posix()
 
 import app as app_module  # noqa: E402
 
@@ -127,6 +133,26 @@ def test_home_serves_html_shell(client):
     assert 'id="language-select"' in html
     assert 'id="output"' in html
     assert 'id="ai-response"' in html
+
+
+def test_fresh_checkout_has_tables_without_running_main(tmp_path):
+    # `flask run` / gunicorn import app.py without running its __main__ block.
+    shutil.copy(REPO_ROOT / "app.py", tmp_path / "app.py")
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    code = (
+        "import app; print(app.app.test_client().post('/register', json={"
+        "'username': 'u', 'firstname': 'f', 'lastname': 'l', "
+        "'email': 'e@x.com', 'password': 'p'}).status_code)"
+    )
+
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+
+    assert out.stdout.strip().splitlines()[-1] == "200", out.stderr
+    assert (tmp_path / "instance" / "info.db").exists()
 
 
 # --------------------------------------------------------------------------- #
