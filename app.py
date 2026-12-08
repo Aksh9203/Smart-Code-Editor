@@ -90,10 +90,12 @@ def register():
 
 @app.route('/feedback', methods=['POST'])
 def feedback():
+    username = session.get('username')  # set by /login; never trust a username sent by the client
+    if not username:
+        return jsonify({"success": False, "message": "Login required"}), 401
 
     data = request.json
     user_msg = data.get('feedback')
-    username = data.get('username') or "Anonymous"
 
     feedback = FeedbackUser.query.filter_by(username=username).first()
 
@@ -145,6 +147,9 @@ def run():
 
 @app.route('/ask_ai', methods=['POST'])
 def ask_ai():
+    if not session.get('username'):
+        return jsonify({"answer": "Please log in to use Ask AI.", "solution": ""}), 401
+
     data = request.json
     language = data.get('language')
     code = data.get('code')

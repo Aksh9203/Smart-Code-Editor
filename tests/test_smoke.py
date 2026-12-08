@@ -111,6 +111,12 @@ def _register(client, username="alice", password="s3cret-pass", **overrides):
     return client.post("/register", json=payload)
 
 
+def _login(client, username="alice", password="s3cret-pass"):
+    _register(client, username=username, password=password)
+    resp = client.post("/login", json={"username": username, "password": password})
+    assert resp.get_json()["success"] is True
+
+
 # --------------------------------------------------------------------------- #
 # GET /
 # --------------------------------------------------------------------------- #
@@ -200,6 +206,8 @@ def test_login_unknown_user(client):
 
 
 def test_feedback_is_saved(client, flask_app):
+    _login(client, username="erin")
+
     resp = client.post(
         "/feedback", json={"feedback": "Great editor!", "username": "erin"}
     )
@@ -211,14 +219,22 @@ def test_feedback_is_saved(client, flask_app):
         assert [(r.username, r.feedback) for r in rows] == [("erin", "Great editor!")]
 
 
-def test_feedback_without_username_defaults_to_anonymous(client, flask_app):
+def test_feedback_requires_login(client, flask_app):
     resp = client.post("/feedback", json={"feedback": "Anon note"})
 
-    assert resp.get_json() == {"success": True}
+    assert resp.status_code == 401
+    assert resp.get_json() == {"success": False, "message": "Login required"}
     with flask_app.app_context():
-        row = app_module.FeedbackUser.query.one()
-        assert row.username == "Anonymous"
-        assert row.feedback == "Anon note"
+        assert app_module.FeedbackUser.query.count() == 0
+
+
+def test_feedback_username_comes_from_session_not_body(client, flask_app):
+    _login(client, username="erin")
+
+    client.post("/feedback", json={"feedback": "spoofed", "username": "alice"})
+
+    with flask_app.app_context():
+        assert app_module.FeedbackUser.query.one().username == "erin"
 
 
 # --------------------------------------------------------------------------- #
@@ -283,7 +299,23 @@ class _FakeGeminiResponse:
         self.parsed = parsed
 
 
+def test_ask_ai_requires_login(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        app_module.client.models, "generate_content", lambda **kw: calls.append(kw)
+    )
+
+    resp = client.post(
+        "/ask_ai", json={"language": "python", "code": "x = 1", "question": "?"}
+    )
+
+    assert resp.status_code == 401
+    assert resp.get_json() == {"answer": "Please log in to use Ask AI.", "solution": ""}
+    assert calls == []  # no Gemini quota spent on anonymous callers
+
+
 def test_ask_ai_returns_structured_answer(client, monkeypatch):
+    _login(client)
     calls = []
 
     def fake_generate_content(**kwargs):
@@ -323,6 +355,8 @@ def test_ask_ai_returns_structured_answer(client, monkeypatch):
 
 
 def test_ask_ai_reports_model_errors(client, monkeypatch):
+    _login(client)
+
     def failing_generate_content(**kwargs):
         raise RuntimeError("quota exceeded")
 
