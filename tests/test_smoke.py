@@ -129,6 +129,14 @@ def test_home_serves_html_shell(client):
     assert 'id="ai-response"' in html
 
 
+def test_login_box_does_not_promise_email_login(client):
+    # /login looks users up by username only; emails are not unique.
+    html = client.get("/").get_data(as_text=True)
+
+    assert 'id="login-user" placeholder="Username"' in html
+    assert "Username or Email" not in html
+
+
 # --------------------------------------------------------------------------- #
 # /register
 # --------------------------------------------------------------------------- #
