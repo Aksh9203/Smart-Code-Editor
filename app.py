@@ -25,7 +25,7 @@ if not api_key:
 client = genai.Client(api_key=api_key)
 
 # Configure SQLAlchemy
-app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///info.db"
+app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", "sqlite:///info.db")
 db = SQLAlchemy(app)
 
 # # Database Model
@@ -48,6 +48,10 @@ class User(db.Model):
 
     def check_password(self,password):
         return check_password_hash(self.password, password)
+
+# Runs on import, so `flask run` and WSGI servers get the tables too, not only `python app.py`.
+with app.app_context():
+    db.create_all()
 
 
 def required_fields(*names):
@@ -203,6 +207,4 @@ def ask_ai():
         return jsonify({"answer": f"Error generating response: {str(e)}", "solution": ""})
 
 if __name__ == '__main__':
-    with app.app_context():
-        db.create_all()
     app.run(debug=True)
