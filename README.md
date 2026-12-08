@@ -1,70 +1,144 @@
-# 🐍 Smart Code Editor (AI-Powered IDE)
+# Smart Code Editor
 
 [![CI](https://github.com/Aksh9203/Smart-Code-Editor/actions/workflows/ci.yml/badge.svg)](https://github.com/Aksh9203/Smart-Code-Editor/actions/workflows/ci.yml)
 
-A full-stack web-based code editor that integrates **Google Gemini AI** to act as a real-time intelligent programming mentor. 
+A browser code editor with an AI tutor. You write or upload Python, JavaScript, Java or C++, run it on a [Piston](https://github.com/engineer-man/piston) server, and ask Google Gemini about it. Gemini replies with an explanation and a corrected version of the code.
 
-Unlike standard compilers, this tool allows users to not only run code safely but also ask natural language questions about their logic, errors, or syntax directly within the interface.
+## Features
 
-## 🚀 Features (Version 1.0)
+* **Editor:** CodeMirror 5 with syntax highlighting, line numbers and auto-indentation for Python, JavaScript, Java and C++. You can load a `.py`, `.js`, `.java` or `.cpp` file from disk.
+* **Run code:** the backend sends the code to a Piston server, which runs it in its sandbox and returns the output. The public Piston API at emkc.org has not been open to the public since 15 February 2026, so you need to run your own Piston server (see [Running code](#running-code)).
+* **Ask AI:** sends the code, the language and your question to Gemini 2.5 Flash. The reply must match a fixed schema (an explanation plus code), and the page shows it as Markdown.
+* **Accounts:** sign-up and login. Passwords are stored as salted hashes (Werkzeug, scrypt). Ask AI and feedback require login, and the server checks the session.
+* **Feedback:** logged-in users can leave feedback, which is stored in SQLite.
+* Dark (Dracula) theme.
 
-* **Interactive Code Editor:** Syntax highlighting, line numbers, and auto-indentation (powered by CodeMirror).
-* **Safe Code Execution:** Compiles and runs Python code securely using the Piston API.
-* **AI Mentor Integration:** Innovative "Ask AI" feature that sends code context + user questions to Google Gemini (v2.5 Flash) for instant explanations.
-* **User Authentication:** Secure Sign Up and Login system with password hashing.
-* **Feedback System:** Users can submit feedback directly to the database.
-* **Modern UI:** Clean, dark-mode interface designed for developer focus.
+## Quick start
 
-## 🛠️ Tech Stack
+You need Python 3.12 (the version CI uses) and git.
 
-* **Frontend:** HTML5, CSS3, JavaScript, CodeMirror (UI Library)
-* **Backend:** Python, Flask, SQLAlchemy (ORM), Flask-Login
-* **Database:** SQLite (Serverless relational DB)
-* **AI Engine:** Google GenAI SDK (Gemini 2.5 Flash)
-* **Compiler Engine:** Piston API (REST via `requests`)
+```bash
+git clone https://github.com/Aksh9203/Smart-Code-Editor.git
+cd Smart-Code-Editor
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
 
-## 🏗️ Project Architecture
+Create a `.env` file in the repo root:
 
-The Smart Code Editor follows a **Client-Server** architecture, integrating a local SQLite database for user management with external cloud APIs for heavy computation (AI & Compilation).
+```text
+GOOGLE_API_KEY=your-gemini-api-key
+SECRET_KEY=any-long-random-string
+```
+
+Start the server and open http://127.0.0.1:5000:
+
+```bash
+python app.py
+```
+
+Without `GOOGLE_API_KEY`, the editor, login and feedback still work, and Ask AI replies that AI is not configured. **Run** needs a Piston server.
+
+### Running code
+
+Start Piston with Docker. This command comes from Piston's readme. Run it from an empty folder, because it mounts the current folder at `/piston`:
+
+```bash
+docker run --privileged -v $PWD:/piston -dit -p 2000:2000 --name piston_api ghcr.io/engineer-man/piston
+```
+
+Piston starts with no languages installed. Install the exact versions that `app.py` asks for:
+
+```bash
+for pkg in python:3.10.0 node:18.15.0 java:15.0.2 gcc:10.2.0; do
+  curl -X POST http://localhost:2000/api/v2/packages \
+    -H "Content-Type: application/json" \
+    -d "{\"language\": \"${pkg%%:*}\", \"version\": \"${pkg##*:}\"}"
+done
+```
+
+Then add the URL to `.env` and restart the app:
+
+```text
+PISTON_API_URL=http://localhost:2000/api/v2/execute
+```
+
+If Piston can't be reached, the output panel shows the connection error. If Piston returns an error, the panel shows the HTTP status and Piston's message.
+
+## Configuration
+
+All settings come from environment variables. The app also reads them from `.env`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GOOGLE_API_KEY` | none | Gemini API key. Without it, Ask AI is turned off. |
+| `SECRET_KEY` | random on each start | Signs session cookies. Set it, or everyone is logged out on each restart and each worker uses a different key. |
+| `PISTON_API_URL` | `https://emkc.org/api/v2/piston/execute` | Piston execute endpoint. The default now requires an access key from Piston's maintainers, so set this to your own Piston server. |
+| `DATABASE_URL` | `sqlite:///info.db` (stored in `instance/info.db`) | SQLAlchemy database URI. The app creates its tables on startup. |
+| `FLASK_DEBUG` | off | Set to `1` to turn on the Werkzeug debugger and auto-reload. Never set it on a public server. |
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests are in `tests/test_smoke.py` and run offline. Gemini and Piston are mocked, and network access is blocked. Each test uses a temporary database, and a check confirms `instance/info.db` is unchanged after the run. CI runs the same suite on every pull request to `main`.
+
+`test.py` in the repo root is not part of the suite. It is a manual script that makes one live Gemini call to check your key.
+
+## How it works
 
 ```mermaid
 graph TD
-    User[👤 User] -->|Interacts| Client[💻 Frontend Client<br>HTML / JS / CodeMirror]
-    
-    subgraph "Application Server"
-        Client <-->|HTTP JSON Requests| Flask[🐍 Flask Backend<br>app.py]
-        Flask <-->|SQLAlchemy ORM| DB[(🗄️ SQLite Database<br>info.db)]
-    end
-    
-    subgraph "External Cloud Services"
-        Flask <-->|Execute Code| Piston[⚙️ Piston API<br>emkc.org]
-        Flask <-->|AI Prompts| Gemini[🤖 Google Gemini API<br>Generative AI]
+    User[User] -->|Interacts| Client[Browser<br>HTML / JS / CodeMirror]
+
+    subgraph "Application server"
+        Client <-->|HTTP JSON| Flask[Flask backend<br>app.py]
+        Flask <-->|SQLAlchemy| DB[(SQLite<br>instance/info.db)]
     end
 
-    %% Flow Styling
-    linkStyle 0 stroke:#2ecd71,stroke-width:2px;
-    linkStyle 1 stroke:#2ecd71,stroke-width:2px;
+    subgraph "External services"
+        Flask <-->|Run code| Piston[Piston API<br>PISTON_API_URL]
+        Flask <-->|Ask AI| Gemini[Google Gemini API]
+    end
 ```
-## 🔄 Data Flow
 
-* **Authentication:** User credentials are sent to Flask, hashed securely using werkzeug.security, and stored in the SQLite database.
-* **Code Execution:** When a user runs code, the backend sends the source code to the Piston API, which executes it in a secure sandboxed environment and returns the output.
-* **AI Assistance:** When a user asks a question, the backend constructs a prompt containing the specific code context and sends it to Google Gemini. The AI response is parsed and displayed in markdown format.
+* **Sign-up and login:** the browser sends the credentials to Flask, which hashes the password with Werkzeug before storing it in SQLite. A successful login stores the username in Flask's signed session cookie.
+* **Run:** `/run` sends the code and a fixed runtime version to Piston, which runs it in its sandbox and returns the output.
+* **Ask AI:** `/ask_ai` builds a prompt from the code, the language and the question, and asks Gemini for JSON that matches a Pydantic schema. The browser renders the explanation and code as Markdown with `marked`.
 
+The frontend uses HTML, CSS, JavaScript, CodeMirror 5 and `marked`. The backend uses Python, Flask, Flask-SQLAlchemy, the Google GenAI SDK and `requests`.
 
-## 📂 Project Structure
+## Known limits
+
+* The page renders the AI reply as Markdown without sanitizing it.
+* The browser forgets that you are logged in when you reload the page, even though the session cookie is still valid. There is no logout.
+* There is no rate limiting on login, sign-up, Run or Ask AI.
+* The layout is a fixed two-column split and is not built for phones.
+
+## Project structure
 
 ```text
-flask_code_editor/
-├── .env                  # API Keys (Not tracked by Git)
-├── requirements.txt      # Python dependencies
-├── app.py                # Main Flask backend application
-├── info.db               # SQLite Database (Auto-generated)
-└── templates/
-    └── index.html        # Frontend UI
-└── static/
-    ├── script.js         # Client-side logic (Fetch API, UI events)
-    └── style.css         # Dracula theme styling
- 
+Smart-Code-Editor/
+├── app.py                 # Flask backend: routes, models, Piston and Gemini calls
+├── templates/index.html   # Page markup
+├── static/script.js       # Editor setup, file upload, fetch calls, modals
+├── static/style.css       # Dracula-themed styles
+├── tests/test_smoke.py    # Offline test suite
+├── test.py                # Manual live Gemini key check (not run by CI)
+├── instance/info.db       # SQLite database
+├── requirements.txt       # Runtime dependencies
+├── requirements-dev.txt   # Adds pytest
+├── pytest.ini
+├── .github/workflows/ci.yml
+└── LICENSE
 ```
 
+The repo also contains a committed `venv/`, a `__pycache__/` folder and a populated `instance/info.db`, all added by mistake. Ignore them, and make your own `.venv` as shown above.
+
+## License
+
+[MIT](LICENSE)
