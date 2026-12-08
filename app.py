@@ -194,4 +194,4 @@ def ask_ai():
         return jsonify({"answer": f"Error generating response: {str(e)}", "solution": ""})
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1")
