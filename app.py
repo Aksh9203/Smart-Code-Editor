@@ -1,4 +1,5 @@
 import os
+import secrets
 import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, render_template, session
@@ -13,11 +14,11 @@ from flask_login import LoginManager
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key='secretkey_project'
+# shortcut: the random fallback logs everyone out on restart and differs per worker; set SECRET_KEY when deploying.
+app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
 
 # Access the API key
 api_key = os.getenv('GOOGLE_API_KEY')
-print(f"DEBUG: API Key : {api_key}")
 if not api_key:
     print(f"Something is wrong. API key is not found")
 

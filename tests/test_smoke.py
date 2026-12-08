@@ -40,6 +40,43 @@ def real_db_untouched():
     assert _sha256(REAL_DB) == before, "instance/info.db was modified by the tests"
 
 
+def _import_app_copy(tmp_path, **env_overrides):
+    """Import a copy of app.py in a fresh interpreter; return (stdout, last line)."""
+    import shutil
+    import subprocess
+    import sys
+
+    shutil.copy(REPO_ROOT / "app.py", tmp_path / "app.py")
+    env = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "DATABASE_URL")}
+    env.update(PYTHONDONTWRITEBYTECODE="1", **env_overrides)
+    out = subprocess.run(
+        [sys.executable, "-c", "import app; print(app.app.secret_key)"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert out.returncode == 0, out.stderr
+    return out.stdout, out.stdout.strip().splitlines()[-1]
+
+
+def test_api_key_is_not_printed_on_startup(tmp_path):
+    stdout, _ = _import_app_copy(tmp_path, GOOGLE_API_KEY="sentinel-key-123")
+
+    assert "sentinel-key-123" not in stdout
+
+
+def test_secret_key_comes_from_env(tmp_path):
+    _, key = _import_app_copy(tmp_path, SECRET_KEY="from-env-abc")
+
+    assert key == "from-env-abc"
+
+
+def test_secret_key_is_not_the_public_hardcoded_value(tmp_path):
+    _, key = _import_app_copy(tmp_path)
+
+    # The old key sat in a public repo, so anyone could sign session cookies.
+    assert key != "secretkey_project"
+    assert len(key) >= 32
+
+
 @pytest.fixture(autouse=True)
 def block_network(monkeypatch):
     """Fail loudly if anything tries to open a network connection."""
