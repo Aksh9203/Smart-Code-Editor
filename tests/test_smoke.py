@@ -162,6 +162,28 @@ def test_fresh_checkout_has_tables_without_running_main(tmp_path):
     assert (tmp_path / "instance" / "info.db").exists()
 
 
+@pytest.mark.parametrize("flask_debug, expected", [(None, False), ("1", True)])
+def test_python_app_py_enables_debugger_only_on_request(tmp_path, flask_debug, expected):
+    # The Werkzeug debugger runs arbitrary Python for anyone who can reach it.
+    shutil.copy(REPO_ROOT / "app.py", tmp_path / "app.py")
+    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "FLASK_DEBUG")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if flask_debug:
+        env["FLASK_DEBUG"] = flask_debug
+    code = (
+        "import flask, runpy; "
+        "flask.Flask.run = lambda self, **kw: print('DEBUG=%s' % kw.get('debug')); "
+        "runpy.run_path('app.py', run_name='__main__')"
+    )
+
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+
+    assert out.stdout.strip().splitlines()[-1] == f"DEBUG={expected}", out.stderr
+
+
 def _register(client, username="alice", password="s3cret-pass", **overrides):
     payload = {
         "username": username,
