@@ -227,10 +227,14 @@ def test_feedback_without_username_defaults_to_anonymous(client, flask_app):
 
 
 class _FakePistonResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200):
         self._payload = payload
+        self.status_code = status_code
+        self.ok = status_code < 400
 
     def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
         return self._payload
 
 
@@ -269,8 +273,64 @@ def test_run_reports_upstream_errors_as_output(client, monkeypatch):
 
     resp = client.post("/run", json={"code": "print(1)", "language": "python"})
 
-    assert resp.status_code == 200
+    assert resp.status_code == 502
     assert resp.get_json() == {"run": {"output": "Error: piston unreachable"}}
+
+
+def test_run_surfaces_upstream_http_error(client, monkeypatch):
+    # The public Piston API has answered 401 like this since it went
+    # whitelist-only on 2026-02-15. The UI used to show only "Error running code."
+    monkeypatch.setattr(
+        app_module.requests,
+        "post",
+        lambda *a, **k: _FakePistonResponse(
+            {"message": "Public Piston API is now whitelist only"}, status_code=401
+        ),
+    )
+
+    resp = client.post("/run", json={"code": "print(1)", "language": "python"})
+
+    assert resp.status_code == 502
+    assert resp.get_json() == {
+        "run": {
+            "output": "Code execution service error (HTTP 401): "
+            "Public Piston API is now whitelist only"
+        }
+    }
+
+
+def test_run_surfaces_non_json_upstream_error(client, monkeypatch):
+    monkeypatch.setattr(
+        app_module.requests,
+        "post",
+        lambda *a, **k: _FakePistonResponse(
+            ValueError("Expecting value"), status_code=502
+        ),
+    )
+
+    resp = client.post("/run", json={"code": "print(1)", "language": "python"})
+
+    assert resp.status_code == 502
+    assert resp.get_json() == {
+        "run": {"output": "Code execution service error (HTTP 502): no details"}
+    }
+
+
+def test_run_uses_timeout_and_piston_api_url(client, monkeypatch):
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return _FakePistonResponse({"run": {"output": "1"}})
+
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+    monkeypatch.setenv("PISTON_API_URL", "http://localhost:2000/api/v2/execute")
+
+    resp = client.post("/run", json={"code": "print(1)", "language": "python"})
+
+    assert resp.status_code == 200
+    assert calls[0][0] == "http://localhost:2000/api/v2/execute"
+    assert calls[0][1]["timeout"] == 20
 
 
 # --------------------------------------------------------------------------- #

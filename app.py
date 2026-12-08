@@ -133,15 +133,23 @@ def run():
     }
 
     try:
-        response = requests.post("https://emkc.org/api/v2/piston/execute", json={
+        # Public emkc.org Piston is whitelist-only since 2026-02-15; point this at a self-hosted Piston.
+        response = requests.post(os.getenv("PISTON_API_URL", "https://emkc.org/api/v2/piston/execute"), json={
             "language": language,
             "version": version_map.get(language),
             "files": [{"content": code}] 
-        })
-        return jsonify(response.json())
-
+        }, timeout=20)  # Piston's own limits are ~10s compile + 3s run
     except Exception as e:
-        return jsonify({"run": {"output": f"Error: {str(e)}"}})
+        return jsonify({"run": {"output": f"Error: {str(e)}"}}), 502
+
+    try:
+        result = response.json()
+    except ValueError:
+        result = {}
+    if not response.ok or "run" not in result:
+        detail = result.get("message") or "no details"
+        return jsonify({"run": {"output": f"Code execution service error (HTTP {response.status_code}): {detail}"}}), 502
+    return jsonify(result)
 
 @app.route('/ask_ai', methods=['POST'])
 def ask_ai():
