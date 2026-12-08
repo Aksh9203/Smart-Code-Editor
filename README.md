@@ -1,5 +1,7 @@
 # 🐍 Smart Code Editor (AI-Powered IDE)
 
+[![CI](https://github.com/Aksh9203/Smart-Code-Editor/actions/workflows/ci.yml/badge.svg)](https://github.com/Aksh9203/Smart-Code-Editor/actions/workflows/ci.yml)
+
 A full-stack web-based code editor that integrates **Google Gemini AI** to act as a real-time intelligent programming mentor. 
 
 Unlike standard compilers, this tool allows users to not only run code safely but also ask natural language questions about their logic, errors, or syntax directly within the interface.

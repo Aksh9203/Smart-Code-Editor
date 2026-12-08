@@ -1,0 +1,341 @@
+"""Offline smoke tests for the Flask backend in ``app.py``.
+
+These tests:
+  * need no secrets (a dummy ``GOOGLE_API_KEY`` is injected before import),
+  * make zero network calls (sockets are blocked; Piston and Gemini are mocked),
+  * never touch ``instance/info.db`` (each test gets a throwaway SQLite file).
+"""
+
+import hashlib
+import os
+import socket
+from pathlib import Path
+
+import pytest
+
+# Must be set BEFORE importing app: app.py reads it at import time and builds
+# the Gemini client from it. load_dotenv() does not override existing values.
+os.environ["GOOGLE_API_KEY"] = "test-dummy-key-not-real"
+
+import app as app_module  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+REAL_DB = REPO_ROOT / "instance" / "info.db"
+
+
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+# --------------------------------------------------------------------------- #
+# Fixtures
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture(scope="session", autouse=True)
+def real_db_untouched():
+    """Guard: the committed instance/info.db must be byte-identical after tests."""
+    before = _sha256(REAL_DB)
+    yield
+    assert _sha256(REAL_DB) == before, "instance/info.db was modified by the tests"
+
+
+@pytest.fixture(autouse=True)
+def block_network(monkeypatch):
+    """Fail loudly if anything tries to open a network connection."""
+
+    def _blocked(*args, **kwargs):
+        raise RuntimeError("Network access attempted during offline tests")
+
+    monkeypatch.setattr(socket.socket, "connect", _blocked)
+    monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
+    monkeypatch.setattr(socket, "create_connection", _blocked)
+
+
+@pytest.fixture(scope="session")
+def _app_on_temp_db(tmp_path_factory):
+    """Re-bind the real Flask app to a throwaway SQLite file, once per session.
+
+    Flask-SQLAlchemy 3.x creates its engine inside init_app(), which already ran
+    at import time with the hard-coded "sqlite:///info.db" URI. Re-register the
+    extension (before the app serves any request, as Flask requires) so the
+    engine points at a temporary database instead of instance/info.db.
+    """
+    flask_app = app_module.app
+    db = app_module.db
+    db_path = tmp_path_factory.mktemp("db") / "test.db"
+
+    flask_app.extensions.pop("sqlalchemy", None)
+    flask_app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path.as_posix()}"
+    flask_app.config["TESTING"] = True
+    db.init_app(flask_app)
+
+    with flask_app.app_context():
+        assert Path(db.engine.url.database).resolve() == db_path.resolve()
+
+    yield flask_app
+
+    with flask_app.app_context():
+        db.engine.dispose()
+
+
+@pytest.fixture()
+def flask_app(_app_on_temp_db):
+    """Fresh, empty schema on the temp DB for every test."""
+    db = app_module.db
+    with _app_on_temp_db.app_context():
+        db.drop_all()
+        db.create_all()
+
+    yield _app_on_temp_db
+
+    with _app_on_temp_db.app_context():
+        db.session.remove()
+        db.drop_all()
+
+
+@pytest.fixture()
+def client(flask_app):
+    return flask_app.test_client()
+
+
+def _register(client, username="alice", password="s3cret-pass", **overrides):
+    payload = {
+        "username": username,
+        "firstname": "Alice",
+        "lastname": "Tester",
+        "email": f"{username}@example.com",
+        "password": password,
+    }
+    payload.update(overrides)
+    return client.post("/register", json=payload)
+
+
+# --------------------------------------------------------------------------- #
+# GET /
+# --------------------------------------------------------------------------- #
+
+
+def test_home_serves_html_shell(client):
+    resp = client.get("/")
+
+    assert resp.status_code == 200
+    assert resp.mimetype == "text/html"
+    html = resp.get_data(as_text=True)
+    assert "<title>Smart Code Editor</title>" in html
+    assert 'id="code-editor"' in html
+    assert 'id="language-select"' in html
+    assert 'id="output"' in html
+    assert 'id="ai-response"' in html
+
+
+# --------------------------------------------------------------------------- #
+# /register
+# --------------------------------------------------------------------------- #
+
+
+def test_register_success_creates_user_with_hashed_password(client, flask_app):
+    resp = _register(client, username="alice", password="s3cret-pass")
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"success": True, "message": "Account created"}
+
+    with flask_app.app_context():
+        user = app_module.User.query.filter_by(username="alice").one()
+        assert user.email == "alice@example.com"
+        assert user.password != "s3cret-pass"  # stored as a hash, not plaintext
+        assert user.check_password("s3cret-pass")
+
+
+def test_register_duplicate_username_is_rejected(client, flask_app):
+    assert _register(client, username="bob").get_json()["success"] is True
+
+    resp = _register(client, username="bob", email="other@example.com")
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"success": False, "message": "User exists"}
+    with flask_app.app_context():
+        assert app_module.User.query.filter_by(username="bob").count() == 1
+
+
+# --------------------------------------------------------------------------- #
+# /login
+# --------------------------------------------------------------------------- #
+
+
+def test_login_valid_credentials(client):
+    _register(client, username="carol", password="correct-horse")
+
+    resp = client.post(
+        "/login", json={"username": "carol", "password": "correct-horse"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"success": True, "username": "carol"}
+    with client.session_transaction() as sess:
+        assert sess.get("username") == "carol"
+
+
+def test_login_wrong_password(client):
+    _register(client, username="dave", password="right-password")
+
+    resp = client.post("/login", json={"username": "dave", "password": "wrong"})
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"success": False}
+    with client.session_transaction() as sess:
+        assert "username" not in sess
+
+
+def test_login_unknown_user(client):
+    resp = client.post("/login", json={"username": "nobody", "password": "x"})
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"success": False}
+
+
+# --------------------------------------------------------------------------- #
+# /feedback
+# --------------------------------------------------------------------------- #
+
+
+def test_feedback_is_saved(client, flask_app):
+    resp = client.post(
+        "/feedback", json={"feedback": "Great editor!", "username": "erin"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"success": True}
+    with flask_app.app_context():
+        rows = app_module.FeedbackUser.query.all()
+        assert [(r.username, r.feedback) for r in rows] == [("erin", "Great editor!")]
+
+
+def test_feedback_without_username_defaults_to_anonymous(client, flask_app):
+    resp = client.post("/feedback", json={"feedback": "Anon note"})
+
+    assert resp.get_json() == {"success": True}
+    with flask_app.app_context():
+        row = app_module.FeedbackUser.query.one()
+        assert row.username == "Anonymous"
+        assert row.feedback == "Anon note"
+
+
+# --------------------------------------------------------------------------- #
+# /run  (Piston API mocked)
+# --------------------------------------------------------------------------- #
+
+
+class _FakePistonResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+def test_run_forwards_code_to_piston_and_returns_result(client, monkeypatch):
+    calls = []
+    piston_payload = {
+        "language": "python",
+        "version": "3.10.0",
+        "run": {"stdout": "hi\n", "stderr": "", "output": "hi\n", "code": 0},
+    }
+
+    def fake_post(url, json=None, **kwargs):
+        calls.append({"url": url, "json": json})
+        return _FakePistonResponse(piston_payload)
+
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+
+    resp = client.post("/run", json={"code": "print('hi')", "language": "python"})
+
+    assert resp.status_code == 200
+    assert resp.get_json() == piston_payload
+    assert len(calls) == 1
+    assert calls[0]["url"] == "https://emkc.org/api/v2/piston/execute"
+    assert calls[0]["json"] == {
+        "language": "python",
+        "version": "3.10.0",
+        "files": [{"content": "print('hi')"}],
+    }
+
+
+def test_run_reports_upstream_errors_as_output(client, monkeypatch):
+    def failing_post(*args, **kwargs):
+        raise ConnectionError("piston unreachable")
+
+    monkeypatch.setattr(app_module.requests, "post", failing_post)
+
+    resp = client.post("/run", json={"code": "print(1)", "language": "python"})
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {"run": {"output": "Error: piston unreachable"}}
+
+
+# --------------------------------------------------------------------------- #
+# /ask_ai  (Gemini client mocked)
+# --------------------------------------------------------------------------- #
+
+
+class _FakeGeminiResponse:
+    def __init__(self, parsed):
+        self.parsed = parsed
+
+
+def test_ask_ai_returns_structured_answer(client, monkeypatch):
+    calls = []
+
+    def fake_generate_content(**kwargs):
+        calls.append(kwargs)
+        return _FakeGeminiResponse(
+            app_module.AIResponse(
+                solution_code="print('fixed')",
+                explanation="Added the missing closing parenthesis.",
+            )
+        )
+
+    monkeypatch.setattr(
+        app_module.client.models, "generate_content", fake_generate_content
+    )
+
+    resp = client.post(
+        "/ask_ai",
+        json={
+            "language": "python",
+            "code": "print('fixed'",
+            "question": "Why does this fail?",
+        },
+    )
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {
+        "answer": "Added the missing closing parenthesis.",
+        "solution": "print('fixed')",
+    }
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["model"] == "gemini-2.5-flash"
+    assert call["config"]["response_mime_type"] == "application/json"
+    assert call["config"]["response_schema"] is app_module.AIResponse
+    assert "print('fixed'" in call["contents"]
+    assert "Why does this fail?" in call["contents"]
+
+
+def test_ask_ai_reports_model_errors(client, monkeypatch):
+    def failing_generate_content(**kwargs):
+        raise RuntimeError("quota exceeded")
+
+    monkeypatch.setattr(
+        app_module.client.models, "generate_content", failing_generate_content
+    )
+
+    resp = client.post(
+        "/ask_ai", json={"language": "python", "code": "x = 1", "question": "?"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {
+        "answer": "Error generating response: quota exceeded",
+        "solution": "",
+    }
