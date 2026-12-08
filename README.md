@@ -48,13 +48,20 @@ Start Piston with Docker. This command comes from Piston's readme. Run it from a
 docker run --privileged -v $PWD:/piston -dit -p 2000:2000 --name piston_api ghcr.io/engineer-man/piston
 ```
 
-Piston starts with no languages installed. Install the exact versions that `app.py` asks for:
+On Windows in Git Bash, Git Bash rewrites `/piston` into a Windows path. Run this instead:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --privileged -v "$(pwd -W):/piston" -dit -p 2000:2000 --name piston_api ghcr.io/engineer-man/piston
+```
+
+Piston starts with no languages installed. Install the exact versions that `app.py` asks for. Each install can take a couple of minutes:
 
 ```bash
 for pkg in python:3.10.0 node:18.15.0 java:15.0.2 gcc:10.2.0; do
-  curl -X POST http://localhost:2000/api/v2/packages \
+  curl -s -X POST http://localhost:2000/api/v2/packages \
     -H "Content-Type: application/json" \
     -d "{\"language\": \"${pkg%%:*}\", \"version\": \"${pkg##*:}\"}"
+  echo
 done
 ```
 
