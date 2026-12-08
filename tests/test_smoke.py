@@ -299,21 +299,6 @@ class _FakeGeminiResponse:
         self.parsed = parsed
 
 
-def test_ask_ai_requires_login(client, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        app_module.client.models, "generate_content", lambda **kw: calls.append(kw)
-    )
-
-    resp = client.post(
-        "/ask_ai", json={"language": "python", "code": "x = 1", "question": "?"}
-    )
-
-    assert resp.status_code == 401
-    assert resp.get_json() == {"answer": "Please log in to use Ask AI.", "solution": ""}
-    assert calls == []  # no Gemini quota spent on anonymous callers
-
-
 def test_ask_ai_returns_structured_answer(client, monkeypatch):
     _login(client)
     calls = []
@@ -352,6 +337,21 @@ def test_ask_ai_returns_structured_answer(client, monkeypatch):
     assert call["config"]["response_schema"] is app_module.AIResponse
     assert "print('fixed'" in call["contents"]
     assert "Why does this fail?" in call["contents"]
+
+
+def test_ask_ai_requires_login(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        app_module.client.models, "generate_content", lambda **kw: calls.append(kw)
+    )
+
+    resp = client.post(
+        "/ask_ai", json={"language": "python", "code": "x = 1", "question": "?"}
+    )
+
+    assert resp.status_code == 401
+    assert resp.get_json() == {"answer": "Please log in to use Ask AI.", "solution": ""}
+    assert calls == []  # no Gemini quota spent on anonymous callers
 
 
 def test_ask_ai_reports_model_errors(client, monkeypatch):
