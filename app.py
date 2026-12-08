@@ -177,6 +177,8 @@ def ask_ai():
         # Parse the JSON response securely using Pydantic
         # This guarantees you get exactly the fields you asked for.
         ai_data = response.parsed # The SDK automatically parses it into the AIResponse object
+        if ai_data is None:  # reply did not match the schema (e.g. blocked or truncated)
+            return jsonify({"answer": "The AI did not return a usable answer. Please try again.", "solution": ""}), 502
         
         # Return structured data to Frontend
         # We send back 'answer' (explanation) and 'solution' (code) separately

@@ -339,3 +339,24 @@ def test_ask_ai_reports_model_errors(client, monkeypatch):
         "answer": "Error generating response: quota exceeded",
         "solution": "",
     }
+
+
+def test_ask_ai_handles_unparseable_model_output(client, monkeypatch):
+    # The SDK sets .parsed to None when the reply does not match the schema.
+    monkeypatch.setattr(
+        app_module.client.models,
+        "generate_content",
+        lambda **kwargs: _FakeGeminiResponse(None),
+    )
+    _register(client, username="gina", password="pw")
+    client.post("/login", json={"username": "gina", "password": "pw"})
+
+    resp = client.post(
+        "/ask_ai", json={"language": "python", "code": "x = 1", "question": "?"}
+    )
+
+    assert resp.status_code == 502
+    assert resp.get_json() == {
+        "answer": "The AI did not return a usable answer. Please try again.",
+        "solution": "",
+    }
