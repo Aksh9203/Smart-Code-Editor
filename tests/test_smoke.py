@@ -645,3 +645,155 @@ def test_ask_ai_handles_unparseable_model_output(client, monkeypatch):
         "answer": "The AI did not return a usable answer. Please try again.",
         "solution": "",
     }
+
+
+# --------------------------------------------------------------------------- #
+# /run_tests  (Piston API mocked)
+# --------------------------------------------------------------------------- #
+
+
+def _piston_program(behaviour):
+    """Fake Piston: behaviour(stdin) -> the "run" (and optional "compile") payload."""
+    calls = []
+
+    def fake_post(url, json=None, **kwargs):
+        calls.append(json)
+        return _FakePistonResponse(behaviour(json.get("stdin", "")))
+
+    return fake_post, calls
+
+
+def _run_step(stdout="", stderr="", code=0, signal=None, message=None):
+    return {"run": {"stdout": stdout, "stderr": stderr, "code": code, "signal": signal,
+                    "message": message}}
+
+
+def _run_tests(client, tests, language="python", code="print(int(input()) * 2)"):
+    return client.post(
+        "/run_tests", json={"code": code, "language": language, "tests": tests}
+    )
+
+
+def test_run_tests_reports_each_case_and_forwards_stdin(client, monkeypatch):
+    fake_post, calls = _piston_program(lambda stdin: _run_step(f"{int(stdin) * 2}\n"))
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+
+    resp = _run_tests(
+        client, [{"input": "2", "expected": "4"}, {"input": "3", "expected": "7"}]
+    )
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert (body["passed"], body["total"]) == (1, 2)
+    assert [r["passed"] for r in body["results"]] == [True, False]
+    assert body["results"][1]["actual"] == "6\n"
+    assert body["results"][1]["expected"] == "7"
+    assert [c["stdin"] for c in calls] == ["2", "3"]
+    assert all(c["language"] == "python" and c["version"] == "3.10.0" for c in calls)
+
+
+@pytest.mark.parametrize(
+    "stdout, expected, passed",
+    [
+        ("a  \r\nb\r\n\r\n", "a\nb", True),  # CRLF, trailing spaces, trailing blank lines
+        ("a\nb", "a\nb\n", True),
+        (" a\n", "a", False),  # leading whitespace still counts
+        ("a b\n", "a  b", False),  # inner whitespace still counts
+    ],
+)
+def test_run_tests_output_comparison(client, monkeypatch, stdout, expected, passed):
+    fake_post, _ = _piston_program(lambda stdin: _run_step(stdout))
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+
+    resp = _run_tests(client, [{"input": "", "expected": expected}])
+
+    assert resp.get_json()["results"][0]["passed"] is passed
+
+
+def test_run_tests_fails_a_case_that_crashes_or_times_out(client, monkeypatch):
+    outcomes = {"crash": _run_step("4\n", stderr="Traceback...", code=1),
+                "slow": _run_step("4\n", code=None, signal="SIGKILL",
+                                  message="Time limit exceeded (wall clock)")}
+    fake_post, _ = _piston_program(lambda stdin: outcomes[stdin])
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+
+    resp = _run_tests(
+        client, [{"input": "crash", "expected": "4"}, {"input": "slow", "expected": "4"}]
+    )
+
+    crash, slow = resp.get_json()["results"]
+    assert (crash["passed"], crash["exit_code"], crash["stderr"]) == (False, 1, "Traceback...")
+    assert (slow["passed"], slow["signal"]) == (False, "SIGKILL")
+    assert slow["message"] == "Time limit exceeded (wall clock)"
+
+
+def test_run_tests_stops_at_a_compile_error(client, monkeypatch):
+    # Shape recorded from a self-hosted Piston (gcc 10.2.0). Java 15 has no compile
+    # stage in Piston; its compile errors arrive as a failed run with stderr.
+    error = "file0.code.cpp:1:21: error: 'x' was not declared in this scope\n"
+    fake_post, calls = _piston_program(
+        lambda stdin: {
+            "compile": {"stdout": "", "stderr": error, "output": error, "code": 1, "signal": None},
+            "run": {"stdout": "", "stderr": error, "output": error, "code": 1, "signal": None},
+        }
+    )
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+
+    resp = _run_tests(
+        client, [{"input": "1", "expected": "2"}, {"input": "2", "expected": "4"}],
+        language="cpp",
+    )
+
+    assert resp.status_code == 200
+    assert resp.get_json() == {
+        "passed": 0, "total": 2, "compile_error": error, "results": []
+    }
+    assert len(calls) == 1  # every later case would fail the same way
+
+
+def test_run_tests_surfaces_execution_service_errors(client, monkeypatch):
+    monkeypatch.setattr(
+        app_module.requests,
+        "post",
+        lambda *a, **k: _FakePistonResponse({"message": "whitelist only"}, status_code=401),
+    )
+
+    resp = _run_tests(client, [{"input": "1", "expected": "2"}])
+
+    assert resp.status_code == 502
+    assert resp.get_json() == {
+        "error": "Code execution service error (HTTP 401): whitelist only"
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        {"code": "x", "language": "python"},
+        {"code": "x", "language": "python", "tests": []},
+        {"code": "x", "language": "python", "tests": [{"input": "", "expected": ""}] * 11},
+        {"code": "x", "language": "python", "tests": [{"input": 1, "expected": "1"}]},
+        {"code": "x", "language": "python", "tests": [{"input": "1"}]},
+        {"code": "x", "language": "python", "tests": ["1"]},
+        {"code": "x", "language": "ruby", "tests": [{"input": "", "expected": ""}]},
+        {"code": None, "language": "python", "tests": [{"input": "", "expected": ""}]},
+    ],
+)
+def test_run_tests_rejects_bad_requests_without_calling_piston(client, monkeypatch, body):
+    calls = []
+    monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+
+    resp = client.post("/run_tests", json=body)
+
+    assert resp.status_code == 400
+    assert "error" in resp.get_json()
+    assert calls == []
+
+
+def test_page_has_test_case_panel(client):
+    html = client.get("/").get_data(as_text=True)
+
+    assert 'id="test-cases"' in html
+    assert 'id="run-tests"' in html
+    assert 'id="test-results"' in html

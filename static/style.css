@@ -129,3 +129,11 @@ input[type="file"]::file-selector-button:hover { background-color: #bd93f9; }
     color: #ccc;
 }
 .switch-text a { color: #8be9fd; text-decoration: none; }
+/* TEST CASES */
+.test-case { display: flex; gap: 6px; margin-bottom: 6px; }
+.test-case textarea { flex: 1; height: 48px; background: #282a36; color: #f8f8f2; border: 1px solid #444; border-radius: 5px; padding: 6px; font-family: monospace; resize: vertical; }
+.btn-remove-case { background-color: #44475a; color: #f8f8f2; margin-bottom: 0; }
+.btn-add-case { background-color: #44475a; color: #f8f8f2; width: 100%; }
+.test-summary { font-weight: bold; margin-bottom: 8px; }
+.test-pass { color: #50fa7b; }
+.test-fail { color: #ff5555; margin-bottom: 6px; }

@@ -130,28 +130,31 @@ class AIResponse(BaseModel):
 def home():
     return render_template('index.html')
 
-@app.route('/run', methods=['POST'])
-def run():
-    data = request.json
-    code = data.get('code')
-    language = data.get('language', 'python')
+# Piston runtime version for each language the editor offers.
+VERSIONS = {
+    "python": "3.10.0",
+    "javascript": "18.15.0",
+    "java": "15.0.2",
+    "cpp": "10.2.0"
+}
+MAX_TEST_CASES = 10  # each case is a separate Piston run
 
-    version_map = {
-        "python": "3.10.0",
-        "javascript": "18.15.0",
-        "java": "15.0.2",
-        "cpp": "10.2.0"
+
+def execute(code, language, stdin=None):
+    """Run code on Piston. Returns (result, None) on success or (None, error message)."""
+    payload = {
+        "language": language,
+        "version": VERSIONS.get(language),
+        "files": [{"content": code}]
     }
-
+    if stdin is not None:
+        payload["stdin"] = stdin
     try:
         # Public emkc.org Piston is whitelist-only since 2026-02-15; point this at a self-hosted Piston.
-        response = requests.post(os.getenv("PISTON_API_URL", "https://emkc.org/api/v2/piston/execute"), json={
-            "language": language,
-            "version": version_map.get(language),
-            "files": [{"content": code}] 
-        }, timeout=20)  # Piston's own limits are ~10s compile + 3s run
+        response = requests.post(os.getenv("PISTON_API_URL", "https://emkc.org/api/v2/piston/execute"),
+                                 json=payload, timeout=20)  # Piston's own limits are ~10s compile + 3s run
     except Exception as e:
-        return jsonify({"run": {"output": f"Error: {str(e)}"}}), 502
+        return None, f"Error: {str(e)}"
 
     try:
         result = response.json()
@@ -159,8 +162,62 @@ def run():
         result = {}
     if not response.ok or "run" not in result:
         detail = result.get("message") or "no details"
-        return jsonify({"run": {"output": f"Code execution service error (HTTP {response.status_code}): {detail}"}}), 502
+        return None, f"Code execution service error (HTTP {response.status_code}): {detail}"
+    return result, None
+
+
+@app.route('/run', methods=['POST'])
+def run():
+    data = request.json
+    result, error = execute(data.get('code'), data.get('language', 'python'))
+    if error:
+        return jsonify({"run": {"output": error}}), 502
     return jsonify(result)
+
+
+def normalize_output(text):
+    """Ignore CRLF, trailing spaces and trailing blank lines; keep everything else."""
+    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").rstrip().split("\n"))
+
+
+@app.route('/run_tests', methods=['POST'])
+def run_tests():
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    code, language, tests = data.get('code'), data.get('language'), data.get('tests')
+    valid = (
+        isinstance(code, str) and language in VERSIONS
+        and isinstance(tests, list) and 1 <= len(tests) <= MAX_TEST_CASES
+        and all(isinstance(t, dict) and isinstance(t.get('input'), str) and isinstance(t.get('expected'), str)
+                for t in tests)
+    )
+    if not valid:
+        return jsonify({"error": f"Send code, a supported language and 1-{MAX_TEST_CASES} tests, "
+                                 "each with string 'input' and 'expected'."}), 400
+
+    results = []
+    for case in tests:
+        result, error = execute(code, language, case['input'])
+        if error:
+            return jsonify({"error": error}), 502
+        compile_step = result.get('compile') or {}
+        if compile_step.get('code'):  # every later case would fail to compile the same way
+            return jsonify({"passed": 0, "total": len(tests),
+                            "compile_error": compile_step.get('output', ''), "results": []})
+        run_step = result['run']
+        actual = run_step.get('stdout') or ''
+        results.append({
+            "passed": run_step.get('code') == 0 and run_step.get('signal') is None
+                      and normalize_output(actual) == normalize_output(case['expected']),
+            "input": case['input'],
+            "expected": case['expected'],
+            "actual": actual,
+            "stderr": run_step.get('stderr') or '',
+            "exit_code": run_step.get('code'),
+            "signal": run_step.get('signal'),
+            "message": run_step.get('message'),  # Piston's reason, e.g. "Time limit exceeded (wall clock)"
+        })
+    return jsonify({"passed": sum(r['passed'] for r in results), "total": len(results), "results": results})
 
 @app.route('/ask_ai', methods=['POST'])
 def ask_ai():
