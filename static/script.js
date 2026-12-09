@@ -128,7 +128,7 @@ async function submitSignup(){
         document.getElementById('login-section').style.display = 'block';
     }
     else{
-        alert('An error occurred during registration.')
+        alert(data.message || 'An error occurred during registration.')
     }
 }
 

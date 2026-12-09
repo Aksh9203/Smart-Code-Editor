@@ -254,7 +254,7 @@ def test_register_duplicate_username_is_rejected(client, flask_app):
     resp = _register(client, username="bob", email="other@example.com")
 
     assert resp.status_code == 200
-    assert resp.get_json() == {"success": False, "message": "User exists"}
+    assert resp.get_json() == {"success": False, "message": "Username is taken, try something new."}
     with flask_app.app_context():
         assert app_module.User.query.filter_by(username="bob").count() == 1
 
@@ -863,7 +863,7 @@ def test_usernames_ignore_surrounding_spaces(client, flask_app):
     again = _register(client, username="bob")
 
     assert login.get_json() == {"success": True, "username": "bob"}
-    assert again.get_json() == {"success": False, "message": "User exists"}
+    assert again.get_json() == {"success": False, "message": "Username is taken, try something new."}
     with flask_app.app_context():
         assert [u.username for u in app_module.User.query.all()] == ["bob"]
 
