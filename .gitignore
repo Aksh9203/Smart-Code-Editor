@@ -7,7 +7,7 @@ docs-private/
 # Test artifacts
 .pytest_cache/
 
-# Local virtualenv (the tracked venv/ is a stale artifact)
+# Local virtualenv
 .venv/
 
 # Local artifacts: never commit
