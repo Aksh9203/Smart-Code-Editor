@@ -54,10 +54,15 @@ with app.app_context():
     db.create_all()
 
 
+def json_body():
+    """The request's JSON object, or {} for a missing, non-JSON or non-object body."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
 def required_fields(*names):
     """Values of the named JSON body fields, or None if any is missing or blank."""
-    data = request.get_json(silent=True)
-    data = data if isinstance(data, dict) else {}
+    data = json_body()
     values = [data.get(name) for name in names]
     return values if all(isinstance(v, str) and v.strip() for v in values) else None
 
@@ -68,6 +73,7 @@ def login():
     if fields is None:
         return jsonify({"success": False, "message": "Username and password are required"}), 400
     username, password = fields
+    username = username.strip()  # " bob" and "bob" are the same account
 
     user = User.query.filter_by(username=username).first()
 
@@ -83,6 +89,9 @@ def register():
     if fields is None:
         return jsonify({"success": False, "message": "All fields are required"}), 400
     username, firstname, lastname, email, password = fields
+    username = username.strip()
+    if len(username) > 50:  # User.username is String(50)
+        return jsonify({"success": False, "message": "Username must be at most 50 characters"}), 400
 
     user = User.query.filter_by(username=username).first()
 
@@ -103,10 +112,10 @@ def feedback():
     if not username:
         return jsonify({"success": False, "message": "Login required"}), 401
 
-    data = request.json
-    user_msg = data.get('feedback')
-
-    feedback = FeedbackUser.query.filter_by(username=username).first()
+    fields = required_fields('feedback')
+    if fields is None or len(fields[0]) > 1000:  # FeedbackUser.feedback is String(1000)
+        return jsonify({"success": False, "message": "Feedback must be 1-1000 characters"}), 400
+    user_msg = fields[0]
 
     new_feedback = FeedbackUser(feedback=user_msg, username=username)
 
@@ -168,22 +177,29 @@ def execute(code, language, stdin=None):
 
 @app.route('/run', methods=['POST'])
 def run():
-    data = request.json
-    result, error = execute(data.get('code'), data.get('language', 'python'))
+    data = json_body()
+    code, language = data.get('code'), data.get('language', 'python')
+    if not isinstance(code, str) or language not in VERSIONS:
+        return jsonify({"run": {"output": "Error: send 'code' as a string and 'language' as one of "
+                                          + ", ".join(VERSIONS) + "."}}), 400
+    result, error = execute(code, language)
     if error:
         return jsonify({"run": {"output": error}}), 502
     return jsonify(result)
 
 
 def normalize_output(text):
-    """Ignore CRLF, trailing spaces and trailing blank lines; keep everything else."""
+    """Ignore CRLF, trailing whitespace and trailing blank lines; keep everything else."""
     return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").rstrip().split("\n"))
 
 
 @app.route('/run_tests', methods=['POST'])
 def run_tests():
-    data = request.get_json(silent=True)
-    data = data if isinstance(data, dict) else {}
+    # Up to 10 Piston runs per request, so graded runs need an account (plain /run stays open).
+    if not session.get('username'):
+        return jsonify({"error": "Please log in to run tests."}), 401
+
+    data = json_body()
     code, language, tests = data.get('code'), data.get('language'), data.get('tests')
     valid = (
         isinstance(code, str) and language in VERSIONS
@@ -224,10 +240,13 @@ def ask_ai():
     if not session.get('username'):
         return jsonify({"answer": "Please log in to use Ask AI.", "solution": ""}), 401
 
-    data = request.json
+    data = json_body()
     language = data.get('language')
     code = data.get('code')
     question = data.get('question')
+    if not (isinstance(code, str) and isinstance(question, str) and language in VERSIONS):
+        return jsonify({"answer": "Send 'code' and 'question' as strings and a supported 'language'.",
+                        "solution": ""}), 400
 
     # Prompt
     prompt = f"""
