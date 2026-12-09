@@ -41,6 +41,12 @@ print("Hello World")</textarea>
             <button class="btn-run" onclick="runCode()">▶ Run Code</button>
             <div id="output" class="box">Result will appear here...</div>
 
+            <h2>Test Cases</h2>
+            <div id="test-cases"></div>
+            <button class="btn-add-case" onclick="addTestCase()">+ Add case</button>
+            <button class="btn-run" id="run-tests" onclick="runTests()">✔ Run Tests</button>
+            <div id="test-results" class="box">Give each case the program's input (stdin) and the output you expect, then run them.</div>
+
             <h2>AI Mentor</h2>
             <input type="text" id="question" placeholder="e.g., Explain this loop...">
             <button class="btn-ask" onclick="triggerAskAI()">🤔 Ask AI</button>

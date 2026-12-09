@@ -248,3 +248,80 @@ function closeModal() {
     document.getElementById('auth-modal').style.display = 'none';
     document.getElementById('feedback-modal').style.display = 'none';
 }
+
+// Test cases: each row is one stdin / expected-output pair, run separately on the server.
+function addTestCase(input = "", expected = "") {
+    const row = document.createElement("div");
+    row.className = "test-case";
+
+    const stdin = document.createElement("textarea");
+    stdin.className = "test-input";
+    stdin.placeholder = "stdin";
+    stdin.setAttribute("aria-label", "Test input (stdin)");
+    stdin.value = input;
+
+    const want = document.createElement("textarea");
+    want.className = "test-expected";
+    want.placeholder = "expected output";
+    want.setAttribute("aria-label", "Expected output");
+    want.value = expected;
+
+    const remove = document.createElement("button");
+    remove.className = "btn-remove-case";
+    remove.textContent = "✕";
+    remove.title = "Remove case";
+    remove.setAttribute("aria-label", "Remove case");
+    remove.onclick = () => row.remove();
+
+    row.append(stdin, want, remove);
+    document.getElementById("test-cases").append(row);
+}
+
+async function runTests() {
+    const box = document.getElementById("test-results");
+    const tests = [...document.querySelectorAll("#test-cases .test-case")].map(row => ({
+        input: row.querySelector(".test-input").value,
+        expected: row.querySelector(".test-expected").value,
+    }));
+    box.textContent = "Running tests...";
+
+    try {
+        const response = await fetch('/run_tests', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                code: editor.getValue(),
+                language: document.getElementById("language-select").value,
+                tests: tests,
+            })
+        });
+        const data = await response.json();
+
+        // textContent only: program output and user input must never be parsed as HTML.
+        if (data.error) { box.textContent = data.error; return; }
+        if (data.compile_error !== undefined) { box.textContent = "Compile error:\n" + data.compile_error; return; }
+
+        box.replaceChildren();
+        const summary = document.createElement("div");
+        summary.className = "test-summary";
+        summary.textContent = `${data.passed}/${data.total} passed`;
+        box.append(summary);
+
+        data.results.forEach((r, i) => {
+            let text = `${r.passed ? "✔" : "✘"} Case ${i + 1}`;
+            if (!r.passed) {
+                text += `\n  expected: ${JSON.stringify(r.expected)}\n  actual:   ${JSON.stringify(r.actual)}`;
+                if (r.message) text += `\n  ${r.message}`;
+                else if (r.signal) text += `\n  killed by ${r.signal}`;
+                else if (r.exit_code !== 0) text += `\n  exit code ${r.exit_code}`;
+                if (r.stderr) text += `\n  stderr: ${r.stderr}`;
+            }
+            const item = document.createElement("div");
+            item.className = r.passed ? "test-pass" : "test-fail";
+            item.textContent = text;
+            box.append(item);
+        });
+    } catch (err) { box.textContent = "Error: " + err; }
+}
+
+addTestCase();

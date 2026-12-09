@@ -8,6 +8,7 @@ A browser code editor with an AI tutor. You write or upload Python, JavaScript, 
 
 * **Editor:** CodeMirror 5 with syntax highlighting, line numbers and auto-indentation for Python, JavaScript, Java and C++. You can load a `.py`, `.js`, `.java` or `.cpp` file from disk.
 * **Run code:** the backend sends the code to a Piston server, which runs it in its sandbox and returns the output. The public Piston API at emkc.org has not been open to the public since 15 February 2026, so you need to run your own Piston server (see [Running code](#running-code)).
+* **Test cases:** add up to 10 pairs of input (stdin) and expected output, then run them all with **Run Tests**. Each case is a separate Piston run. The comparison ignores line endings, trailing spaces and trailing blank lines. A case passes only if the output matches and the program exits with code 0 within Piston's time limit. For each failing case the panel shows the expected and actual output, stderr, and Piston's reason (for example `Time limit exceeded`). In C++, a compile error is reported once and the remaining cases are skipped.
 * **Ask AI:** sends the code, the language and your question to Gemini 2.5 Flash. The reply must match a fixed schema (an explanation plus code), and the page shows it as Markdown.
 * **Accounts:** sign-up and login. Passwords are stored as salted hashes (Werkzeug, scrypt). Ask AI and feedback require login, and the server checks the session.
 * **Feedback:** logged-in users can leave feedback, which is stored in SQLite.
@@ -125,6 +126,7 @@ The frontend uses HTML, CSS, JavaScript, CodeMirror 5 and `marked`. The backend 
 * The browser forgets that you are logged in when you reload the page, even though the session cookie is still valid. There is no logout.
 * There is no rate limiting on login, sign-up, Run or Ask AI.
 * The layout is a fixed two-column split and is not built for phones.
+* Test cases run one after another, and Piston recompiles C++ for every case. On the test machine (Docker Desktop on Windows 11), two C++ cases took about 13 s, against under 2 s for the other languages.
 
 ## Project structure
 
