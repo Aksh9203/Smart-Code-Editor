@@ -96,7 +96,7 @@ def register():
     user = User.query.filter_by(username=username).first()
 
     if user:
-        return jsonify({"success": False, "message": "User exists"})
+        return jsonify({"success": False, "message": "Username is taken, try something new."})
     else:
         new_user = User(username=username, firstname=firstname, lastname=lastname, email=email)
         new_user.set_password(password)
