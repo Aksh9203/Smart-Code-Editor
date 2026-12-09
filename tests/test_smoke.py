@@ -899,6 +899,25 @@ def test_ai_answer_is_sanitized_before_it_reaches_the_page(client):
     assert "cdnjs.cloudflare.com/ajax/libs/marked/15.0.12/marked.min.js" in html
     assert "cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js" in html
     assert "cdn.jsdelivr.net/npm/marked/" not in html  # the old unpinned "latest" URL
-    assert html.count('integrity="sha384-') >= 2
+    # Hashes of the cdnjs files, computed with `openssl dgst -sha384 -binary | openssl base64 -A`.
+    assert 'integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+"' in html
+    assert 'integrity="sha384-JEyTNhjM6R1ElGoJns4U2Ln4ofPcqzSsynQkmEc/KGy6336qAZl70tDLufbkla+3"' in html
     assert "aiBox.innerHTML = DOMPurify.sanitize(marked.parse(formattedResponse));" in script
     assert "aiBox.innerHTML = marked.parse(" not in script
+
+
+@pytest.mark.parametrize("path", ["/run", "/run_tests", "/ask_ai"])
+@pytest.mark.parametrize("language", [["python"], {"a": 1}])
+def test_non_string_language_is_a_400_not_a_500(client, monkeypatch, path, language):
+    # Found by the review panel, round 2: unhashable values crashed `language in VERSIONS`.
+    calls = []
+    monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+    _login(client, username="panel")
+
+    resp = client.post(path, json={
+        "code": "print(1)", "language": language, "question": "?",
+        "tests": [{"input": "", "expected": "1"}],
+    })
+
+    assert resp.status_code == 400
+    assert calls == []

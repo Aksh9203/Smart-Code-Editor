@@ -149,6 +149,11 @@ VERSIONS = {
 MAX_TEST_CASES = 10  # each case is a separate Piston run
 
 
+def supported_language(language):
+    # isinstance first: a JSON list or object is unhashable and would crash the `in` check.
+    return isinstance(language, str) and language in VERSIONS
+
+
 def execute(code, language, stdin=None):
     """Run code on Piston. Returns (result, None) on success or (None, error message)."""
     payload = {
@@ -179,7 +184,7 @@ def execute(code, language, stdin=None):
 def run():
     data = json_body()
     code, language = data.get('code'), data.get('language', 'python')
-    if not isinstance(code, str) or language not in VERSIONS:
+    if not isinstance(code, str) or not supported_language(language):
         return jsonify({"run": {"output": "Error: send 'code' as a string and 'language' as one of "
                                           + ", ".join(VERSIONS) + "."}}), 400
     result, error = execute(code, language)
@@ -202,7 +207,7 @@ def run_tests():
     data = json_body()
     code, language, tests = data.get('code'), data.get('language'), data.get('tests')
     valid = (
-        isinstance(code, str) and language in VERSIONS
+        isinstance(code, str) and supported_language(language)
         and isinstance(tests, list) and 1 <= len(tests) <= MAX_TEST_CASES
         and all(isinstance(t, dict) and isinstance(t.get('input'), str) and isinstance(t.get('expected'), str)
                 for t in tests)
@@ -244,7 +249,7 @@ def ask_ai():
     language = data.get('language')
     code = data.get('code')
     question = data.get('question')
-    if not (isinstance(code, str) and isinstance(question, str) and language in VERSIONS):
+    if not (isinstance(code, str) and isinstance(question, str) and supported_language(language)):
         return jsonify({"answer": "Send 'code' and 'question' as strings and a supported 'language'.",
                         "solution": ""}), 400
 

@@ -8,7 +8,7 @@ A browser code editor with an AI tutor. You write or upload Python, JavaScript, 
 
 * **Editor:** CodeMirror 5 with syntax highlighting, line numbers and auto-indentation for Python, JavaScript, Java and C++. You can load a `.py`, `.js`, `.java` or `.cpp` file from disk.
 * **Run code:** the backend sends the code to a Piston server, which runs it in its sandbox and returns the output. The public Piston API at emkc.org has not been open to the public since 15 February 2026, so you need to run your own Piston server (see [Running code](#running-code)).
-* **Test cases:** log in, add up to 10 pairs of input (stdin) and expected output, then run them all with **Run Tests**. Each case is a separate Piston run. The comparison ignores line endings, trailing whitespace and trailing blank lines. A case passes only if the output matches and the program exits with code 0 within Piston's limits. A default Piston allows 3 s of run time and 1024 bytes of stdout (newlines included), and kills a program that prints more, so such a case always fails. For each failing case the panel shows the expected and actual output, stderr, and Piston's reason (for example `Time limit exceeded`). In C++, a compile error is reported once and the remaining cases are skipped.
+* **Test cases:** log in, add up to 10 pairs of input (stdin) and expected output, then run them all with **Run Tests**. Each case is a separate Piston run. The comparison ignores line endings, trailing whitespace and trailing blank lines. A case passes only if the output matches and the program exits with code 0 within Piston's limits. A default Piston allows 3 s of run time and 1024 bytes of stdout (newlines included), and kills a program that prints more, so such a case always fails. For each failing case the panel shows the expected and actual output, stderr, and Piston's reason (for example `Time limit exceeded`). In C++, a compile error is reported once and the remaining cases are skipped. Java is different: Piston compiles Java as part of each run, so a Java compile error makes every case fail, with the compiler output in stderr.
 * **Ask AI:** sends the code, the language and your question to Gemini 2.5 Flash. The reply must match a fixed schema (an explanation plus code), and the page shows it as Markdown.
 * **Accounts:** sign-up and login. Passwords are stored as salted hashes (Werkzeug, scrypt). Ask AI, Run Tests and feedback require login, and the server checks the session. Plain **Run** works without an account.
 * **Feedback:** logged-in users can leave feedback, which is stored in SQLite.
@@ -16,7 +16,7 @@ A browser code editor with an AI tutor. You write or upload Python, JavaScript, 
 
 ## Quick start
 
-You need Python 3.12 (the version CI uses) and git.
+You need Python 3.12 (the version CI uses), git, and Docker (only to run code).
 
 ```bash
 git clone https://github.com/Aksh9203/Smart-Code-Editor.git
@@ -56,6 +56,8 @@ On Windows in Git Bash, Git Bash rewrites `/piston` into a Windows path. Run thi
 MSYS_NO_PATHCONV=1 docker run --privileged -v "$(pwd -W):/piston" -dit -p 2000:2000 --name piston_api ghcr.io/engineer-man/piston
 ```
 
+To start Piston again later, run `docker start piston_api` instead. Running `docker run` again fails, because the name `piston_api` is already taken.
+
 Piston starts with no languages installed. Install the exact versions that `app.py` asks for. The loop is bash (on Windows, use Git Bash), and each install can take a couple of minutes:
 
 ```bash
@@ -94,7 +96,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The tests are in `tests/test_smoke.py` and run offline. Gemini and Piston are mocked. Sockets are blocked in the test process, and the tests that start a subprocess make no network calls. Each test uses a temporary database, and a check confirms `instance/info.db` is unchanged after the run. CI runs the same suite on every pull request to `main`.
+The tests are in `tests/test_smoke.py` and run offline. Gemini and Piston are mocked. Sockets are blocked in the test process, and the tests that start a subprocess make no network calls. Each test starts with an empty schema in a temporary database, and a check confirms `instance/info.db` is unchanged after the run. CI runs the same suite on every pull request to `main`.
 
 `test.py` in the repo root is not part of the suite. It is a manual script that makes one live Gemini call to check your key.
 
