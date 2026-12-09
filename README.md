@@ -140,15 +140,13 @@ Smart-Code-Editor/
 ├── static/style.css       # Dracula-themed styles
 ├── tests/test_smoke.py    # Offline test suite
 ├── test.py                # Manual live Gemini key check (not run by CI)
-├── instance/info.db       # SQLite database
+├── instance/info.db       # SQLite database, created on first run (not in git)
 ├── requirements.txt       # Runtime dependencies
 ├── requirements-dev.txt   # Adds pytest
 ├── pytest.ini
 ├── .github/workflows/ci.yml
 └── LICENSE
 ```
-
-The repo also contains a committed `venv/`, a `__pycache__/` folder and a populated `instance/info.db`, all added by mistake. Ignore them, and make your own `.venv` as shown above.
 
 ## License
 
