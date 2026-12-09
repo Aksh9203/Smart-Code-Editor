@@ -9,3 +9,8 @@ docs-private/
 
 # Local virtualenv (the tracked venv/ is a stale artifact)
 .venv/
+
+# Local artifacts: never commit
+venv/
+__pycache__/
+instance/
