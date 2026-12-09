@@ -2,8 +2,10 @@
 
 These tests:
   * need no secrets (a dummy ``GOOGLE_API_KEY`` is injected before import),
-  * make zero network calls (sockets are blocked; Piston and Gemini are mocked),
-  * never touch ``instance/info.db`` (each test gets a throwaway SQLite file).
+  * make zero network calls (Piston and Gemini are mocked; sockets are blocked in
+    this process, and the subprocess tests make no network calls),
+  * never touch ``instance/info.db`` (one throwaway SQLite file per session, with
+    the schema dropped and recreated for each test).
 """
 
 import hashlib
@@ -100,9 +102,9 @@ def _app_on_temp_db(tmp_path_factory):
     """Re-bind the real Flask app to a throwaway SQLite file, once per session.
 
     Flask-SQLAlchemy 3.x creates its engine inside init_app(), which already ran
-    at import time with the hard-coded "sqlite:///info.db" URI. Re-register the
-    extension (before the app serves any request, as Flask requires) so the
-    engine points at a temporary database instead of instance/info.db.
+    at import time against the DATABASE_URL temp file set at the top of this
+    module. Re-register the extension (before the app serves any request, as
+    Flask requires) so this session gets its own test.db.
     """
     flask_app = app_module.app
     db = app_module.db
@@ -417,6 +419,8 @@ def test_run_forwards_code_to_piston_and_returns_result(client, monkeypatch):
         return _FakePistonResponse(piston_payload)
 
     monkeypatch.setattr(app_module.requests, "post", fake_post)
+    # The README tells users to set PISTON_API_URL in .env; this test checks the default.
+    monkeypatch.delenv("PISTON_API_URL", raising=False)
 
     resp = client.post("/run", json={"code": "print('hi')", "language": "python"})
 
@@ -669,6 +673,7 @@ def _run_step(stdout="", stderr="", code=0, signal=None, message=None):
 
 
 def _run_tests(client, tests, language="python", code="print(int(input()) * 2)"):
+    _login(client, username="tester")
     return client.post(
         "/run_tests", json={"code": code, "language": language, "tests": tests}
     )
@@ -783,6 +788,7 @@ def test_run_tests_surfaces_execution_service_errors(client, monkeypatch):
 def test_run_tests_rejects_bad_requests_without_calling_piston(client, monkeypatch, body):
     calls = []
     monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+    _login(client, username="tester")
 
     resp = client.post("/run_tests", json=body)
 
@@ -797,3 +803,121 @@ def test_page_has_test_case_panel(client):
     assert 'id="test-cases"' in html
     assert 'id="run-tests"' in html
     assert 'id="test-results"' in html
+
+
+# --------------------------------------------------------------------------- #
+# Claude-only review panel, round 1: findings reproduced by a run
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("path", ["/run", "/feedback", "/ask_ai", "/run_tests"])
+@pytest.mark.parametrize("raw", ["null", "[1]"])
+def test_non_object_json_body_is_a_400_not_a_500(client, monkeypatch, path, raw):
+    calls = []
+    monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+    _login(client, username="panel")
+
+    resp = client.post(path, data=raw, content_type="application/json")
+
+    assert resp.status_code == 400
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"language": "python"}, {"code": 1, "language": "python"}, {"code": "x", "language": "ruby"}],
+)
+def test_run_rejects_bad_input_without_calling_piston(client, monkeypatch, body):
+    calls = []
+    monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+
+    resp = client.post("/run", json=body)
+
+    assert resp.status_code == 400
+    assert "Error" in resp.get_json()["run"]["output"]
+    assert calls == []
+
+
+@pytest.mark.parametrize("feedback", [None, "", "   ", {"a": 1}, "x" * 1001])
+def test_feedback_rejects_missing_blank_or_oversized_text(client, flask_app, feedback):
+    _login(client, username="erin")
+
+    resp = client.post("/feedback", json={} if feedback is None else {"feedback": feedback})
+
+    assert resp.status_code == 400
+    assert resp.get_json()["success"] is False
+    with flask_app.app_context():
+        assert app_module.FeedbackUser.query.count() == 0
+
+
+def test_feedback_accepts_exactly_1000_characters(client, flask_app):
+    _login(client, username="erin")
+
+    assert client.post("/feedback", json={"feedback": "x" * 1000}).status_code == 200
+
+
+def test_usernames_ignore_surrounding_spaces(client, flask_app):
+    assert _register(client, username=" bob ").get_json()["success"] is True
+
+    login = client.post("/login", json={"username": "bob", "password": "s3cret-pass"})
+    again = _register(client, username="bob")
+
+    assert login.get_json() == {"success": True, "username": "bob"}
+    assert again.get_json() == {"success": False, "message": "User exists"}
+    with flask_app.app_context():
+        assert [u.username for u in app_module.User.query.all()] == ["bob"]
+
+
+def test_register_rejects_usernames_over_50_characters(client, flask_app):
+    resp = _register(client, username="u" * 51)
+
+    assert resp.status_code == 400
+    with flask_app.app_context():
+        assert app_module.User.query.count() == 0
+
+
+def test_run_tests_requires_login(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+
+    resp = client.post(
+        "/run_tests",
+        json={"code": "x", "language": "python", "tests": [{"input": "", "expected": ""}]},
+    )
+
+    assert resp.status_code == 401
+    assert resp.get_json() == {"error": "Please log in to run tests."}
+    assert calls == []
+
+
+def test_ai_answer_is_sanitized_before_it_reaches_the_page(client):
+    # No JS test runner here, so this pins the wiring: pinned libraries with SRI,
+    # and the AI answer passes through DOMPurify before innerHTML.
+    html = client.get("/").get_data(as_text=True)
+    script = client.get("/static/script.js").get_data(as_text=True)
+
+    assert "cdnjs.cloudflare.com/ajax/libs/marked/15.0.12/marked.min.js" in html
+    assert "cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js" in html
+    assert "cdn.jsdelivr.net/npm/marked/" not in html  # the old unpinned "latest" URL
+    # Hashes of the cdnjs files, computed with `openssl dgst -sha384 -binary | openssl base64 -A`.
+    assert 'integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+"' in html
+    assert 'integrity="sha384-JEyTNhjM6R1ElGoJns4U2Ln4ofPcqzSsynQkmEc/KGy6336qAZl70tDLufbkla+3"' in html
+    assert "aiBox.innerHTML = DOMPurify.sanitize(marked.parse(formattedResponse));" in script
+    assert "aiBox.innerHTML = marked.parse(" not in script
+
+
+@pytest.mark.parametrize("path", ["/run", "/run_tests", "/ask_ai"])
+@pytest.mark.parametrize("language", [["python"], {"a": 1}])
+def test_non_string_language_is_a_400_not_a_500(client, monkeypatch, path, language):
+    # Found by the review panel, round 2: unhashable values crashed `language in VERSIONS`.
+    calls = []
+    monkeypatch.setattr(app_module.requests, "post", lambda *a, **k: calls.append(a))
+    _login(client, username="panel")
+
+    resp = client.post(path, json={
+        "code": "print(1)", "language": language, "question": "?",
+        "tests": [{"input": "", "expected": "1"}],
+    })
+
+    assert resp.status_code == 400
+    assert calls == []

@@ -192,7 +192,8 @@ async function triggerAskAI() {
         if (data.solution) {
             formattedResponse += "\n\n**Suggested Solution:**\n```" + lang + "\n" + data.solution + "\n```";
         }
-        aiBox.innerHTML = marked.parse(formattedResponse);
+        // The model's text is untrusted (it can echo prompt-injected HTML), so sanitize the rendered Markdown.
+        aiBox.innerHTML = DOMPurify.sanitize(marked.parse(formattedResponse));
     }
 }
 
@@ -250,7 +251,13 @@ function closeModal() {
 }
 
 // Test cases: each row is one stdin / expected-output pair, run separately on the server.
+const MAX_TEST_CASES = 10;  // same cap as the server
+
 function addTestCase(input = "", expected = "") {
+    if (document.querySelectorAll("#test-cases .test-case").length >= MAX_TEST_CASES) {
+        document.getElementById("test-results").textContent = `At most ${MAX_TEST_CASES} test cases.`;
+        return;
+    }
     const row = document.createElement("div");
     row.className = "test-case";
 
@@ -278,6 +285,10 @@ function addTestCase(input = "", expected = "") {
 }
 
 async function runTests() {
+    if (isLoggedIn === false) {
+        document.getElementById('auth-modal').style.display = 'block';
+        return;
+    }
     const box = document.getElementById("test-results");
     const tests = [...document.querySelectorAll("#test-cases .test-case")].map(row => ({
         input: row.querySelector(".test-input").value,
