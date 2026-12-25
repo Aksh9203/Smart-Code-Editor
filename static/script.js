@@ -90,7 +90,12 @@ async function runCode() {
         });
         const data = await response.json();
         if (data.run) {
-            outputBox.innerText = data.run.output;
+            let output = data.run.output || "";
+            const notice = data.run.message || (data.run.signal ? `killed by ${data.run.signal}` : "");
+            if (notice) {
+                output = output ? (output.endsWith("\n") ? output + notice : `${output}\n${notice}`) : notice;
+            }
+            outputBox.innerText = output;
         } else {
             outputBox.innerText = "Error running code.";
         }
@@ -107,28 +112,32 @@ async function submitSignup(){
     const password = document.getElementById('reg-pass').value;
 
     
-    const response = await fetch('/register',{
-        method: 'POST',
-        headers: {
-            'Content-Type':'application/json',
-        },
-        body: JSON.stringify({
-            username: username,
-            firstname: firstname,
-            lastname: lastname,
-            email: email,
-            password: password,
-        })
-    })
+    try {
+        const response = await fetch('/register',{
+            method: 'POST',
+            headers: {
+                'Content-Type':'application/json',
+            },
+            body: JSON.stringify({
+                username: username,
+                firstname: firstname,
+                lastname: lastname,
+                email: email,
+                password: password,
+            })
+        });
 
-    const data = await response.json();
+        const data = await response.json();
 
-    if(data.success){
-        document.getElementById('signup-section').style.display = 'none';
-        document.getElementById('login-section').style.display = 'block';
-    }
-    else{
-        alert(data.message || 'An error occurred during registration.')
+        if(data.success){
+            document.getElementById('signup-section').style.display = 'none';
+            document.getElementById('login-section').style.display = 'block';
+        }
+        else{
+            alert(data.message || 'An error occurred during registration.');
+        }
+    } catch (err) {
+        alert('An error occurred during registration.');
     }
 }
 
@@ -138,30 +147,34 @@ async function submitLogin(){
     const email = document.getElementById('login-user').value;
     const password = document.getElementById('login-pass').value;
 
-    const response = await fetch('/login',{
-        method: 'POST',
-        headers: {
-            'Content-Type' : 'application/json',
-        },
-        body: JSON.stringify({
-            username: username,
-            email: email,
-            password: password
-        })
-    })
+    try {
+        const response = await fetch('/login',{
+            method: 'POST',
+            headers: {
+                'Content-Type' : 'application/json',
+            },
+            body: JSON.stringify({
+                username: username,
+                email: email,
+                password: password
+            })
+        });
 
-    const data = await response.json();
+        const data = await response.json();
 
-    if(data.success){
-        isLoggedIn = true;
+        if(data.success){
+            isLoggedIn = true;
 
-        document.getElementById('user-display').textContent = username; 
-        document.getElementById('user-display').style.color = "#50fa7b";
+            document.getElementById('user-display').textContent = data.username || username;
+            document.getElementById('user-display').style.color = "#50fa7b";
 
-        closeModal();
-    }
-    else{
-        alert('An error occurred during login.')
+            closeModal();
+        }
+        else{
+            alert(data.message || 'An error occurred during login.');
+        }
+    } catch (err) {
+        alert('An error occurred during login.');
     }
 }
 
@@ -174,26 +187,36 @@ async function triggerAskAI() {
         document.getElementById('auth-modal').style.display = 'block';
     } else {
         aiBox.innerHTML = "<i>Thinking...</i>";
-        const response = await fetch('/ask_ai', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ 
-                code: editor.getValue(), 
-                question: question, 
-                language: lang 
-            })
-        });    
-        
-        const data = await response.json();
-        
-        let formattedResponse = data.answer;
-        if (data.solution) {
-            formattedResponse += "\n\n**Suggested Solution:**\n```" + lang + "\n" + data.solution + "\n```";
+        try {
+            const response = await fetch('/ask_ai', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ 
+                    code: editor.getValue(), 
+                    question: question, 
+                    language: lang 
+                })
+            });
+
+            if (response.status === 401) {
+                aiBox.textContent = "Please log in to use Ask AI.";
+                requireLogin();
+                return;
+            }
+
+            const data = await response.json();
+            
+            let formattedResponse = data.answer;
+            if (data.solution) {
+                formattedResponse += "\n\n**Suggested Solution:**\n```" + lang + "\n" + data.solution + "\n```";
+            }
+            // The model's text is untrusted (it can echo prompt-injected HTML), so sanitize the rendered Markdown.
+            aiBox.innerHTML = DOMPurify.sanitize(marked.parse(formattedResponse));
+        } catch (err) {
+            aiBox.textContent = "Error: " + err;
         }
-        // The model's text is untrusted (it can echo prompt-injected HTML), so sanitize the rendered Markdown.
-        aiBox.innerHTML = DOMPurify.sanitize(marked.parse(formattedResponse));
     }
 }
 
@@ -213,25 +236,34 @@ async function submitFeedback() {
     const feedback = document.getElementById('feedback-text').value;
     const username = document.getElementById('user-display').textContent;
 
-    const response = await fetch('/feedback',{
-        method: 'POST',
-        headers: {
-            'Content-Type' : 'application/json',
-        },
-        body: JSON.stringify({
-            feedback: feedback,
-            username: username
-        })            
-    })
+    try {
+        const response = await fetch('/feedback',{
+            method: 'POST',
+            headers: {
+                'Content-Type' : 'application/json',
+            },
+            body: JSON.stringify({
+                feedback: feedback,
+                username: username
+            })            
+        });
 
-    const data = await response.json();
+        if (response.status === 401) {
+            requireLogin();
+            return;
+        }
 
-    if(data.success){
-        alert("Feedback sent!");
-        closeModal();
-    }
-    else{
-        alert('Something is wrong!!!')
+        const data = await response.json();
+
+        if(data.success){
+            alert("Feedback sent!");
+            closeModal();
+        }
+        else{
+            alert(data.message || 'Something is wrong!!!');
+        }
+    } catch (err) {
+        alert('An error occurred while sending feedback.');
     }
 }
 
@@ -248,6 +280,16 @@ function showLogin(){
 function closeModal() {
     document.getElementById('auth-modal').style.display = 'none';
     document.getElementById('feedback-modal').style.display = 'none';
+}
+
+function requireLogin() {
+    isLoggedIn = false;
+    const userDisplay = document.getElementById('user-display');
+    userDisplay.textContent = "Guest";
+    userDisplay.style.color = "#ff79c6";
+    closeModal();
+    showLogin();
+    document.getElementById('auth-modal').style.display = 'block';
 }
 
 // Test cases: each row is one stdin / expected-output pair, run separately on the server.
@@ -306,6 +348,11 @@ async function runTests() {
                 tests: tests,
             })
         });
+        if (response.status === 401) {
+            box.textContent = "Please log in to run tests.";
+            requireLogin();
+            return;
+        }
         const data = await response.json();
 
         // textContent only: program output and user input must never be parsed as HTML.

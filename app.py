@@ -41,7 +41,7 @@ class User(db.Model):
     lastname = db.Column(db.String(50),nullable=False)
     username = db.Column(db.String(50),unique=True,nullable=False)
     email = db.Column(db.String(50),nullable=False)
-    password = db.Column(db.String(150),nullable=False)
+    password = db.Column(db.String(255),nullable=False)
 
     def set_password(self,password):
         self.password = generate_password_hash(password)

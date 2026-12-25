@@ -248,6 +248,17 @@ def test_register_success_creates_user_with_hashed_password(client, flask_app):
         assert user.check_password("s3cret-pass")
 
 
+def test_user_password_column_fits_generated_hash(client, flask_app):
+    # Werkzeug's default scrypt hash is 162 chars; SQLite ignores VARCHAR(N),
+    # but Postgres/MySQL reject hashes longer than the declared column width.
+    assert _register(client, username="alice", password="s3cret-pass").status_code == 200
+
+    with flask_app.app_context():
+        user = app_module.User.query.filter_by(username="alice").one()
+        max_len = app_module.User.password.type.length
+        assert max_len is None or len(user.password) <= max_len
+
+
 def test_register_duplicate_username_is_rejected(client, flask_app):
     assert _register(client, username="bob").get_json()["success"] is True
 
